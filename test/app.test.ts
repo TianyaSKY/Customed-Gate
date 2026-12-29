@@ -103,6 +103,28 @@ test("Esc returns from a form and exits Gate once per press across terminal prot
   }
 });
 
+test("caret stays inside the focused box after text, including wide and scrolled input", async () => {
+  const env = await makeServiceEnv();
+  const { app, screen } = makeApp(env, { initial: { type: "add" } });
+  assert.match(screen(), /\[▌例如 主站/);
+  app.handleInput("主站A");
+  assert.match(screen(), /\[主站A▌ +\]/);
+  app.handleInput("\x7f");
+  assert.match(screen(), /\[主站▌ +\]/);
+  app.handleInput("1234567890末尾");
+  assert.match(screen(24), /\[…\d+末尾▌ *\]/);
+  app.handleInput("\t");
+  assert.doesNotMatch(screen(), /▌/);
+  app.handleInput("\t");
+  assert.match(screen(), /\[▌https:/);
+  app.handleInput("\t");
+  app.handleInput("secret");
+  assert.match(screen(), /\[••••••▌ +\]/);
+  assert.doesNotMatch(screen(), /secret|\]▌/);
+  app.handleInput("long-secret-value");
+  assert.match(screen(20), /\[•+▌\]/);
+});
+
 test("shortcut keys are typed into text fields and secrets stay masked", async () => {
   const env = await makeServiceEnv();
   const { app, screen } = makeApp(env, { initial: { type: "add" } });

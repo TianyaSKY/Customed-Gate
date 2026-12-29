@@ -26,6 +26,7 @@ import {
 import { httpRiskText, requiresHttpRiskConfirmation } from "./url.ts";
 import {
   GateError,
+  codePointWidth,
   errorMessage,
   formatCountList,
   hasControlChars,
@@ -3035,37 +3036,34 @@ export class GateApp {
   // --------------------------- provider form ---------------------------------
 
   inputBox(text: string, focused: boolean, maxWidth: number, options?: { masked?: boolean; placeholder?: string }): string {
-    const width = Math.max(8, maxWidth);
+    const innerWidth = Math.max(8, maxWidth) - 2;
+    const available = innerWidth - (focused ? 1 : 0);
+    const caret = focused ? fg(COLORS.accent, "▌") : "";
     let shown: string;
-    if (options?.masked) {
-      if (!text) {
-        shown = fg(COLORS.muted, options.placeholder ?? "");
-      } else {
-        const chars = Array.from(text);
-        const bullets = "•".repeat(Math.min(chars.length, Math.max(1, width - 4)));
-        shown = fg(COLORS.fg, bullets);
+    if (!text) {
+      shown = caret + fg(COLORS.muted, options?.placeholder ?? "");
+    } else if (options?.masked) {
+      let count = 0;
+      for (const _ of text) {
+        if (++count === available) break;
       }
-    } else if (!text) {
-      shown = fg(COLORS.muted, options?.placeholder ?? "");
+      shown = fg(COLORS.fg, "•".repeat(count)) + caret;
     } else {
-      const chars = Array.from(text);
-      const capped = width - 2;
-      if (visibleWidth(text) > capped) {
-        let tail = "";
-        for (let i = chars.length - 1; i >= 0; i--) {
-          const next = chars[i] + tail;
-          if (visibleWidth(next) > capped) break;
-          tail = next;
+      // Keep the insertion point visible, reserving a cell for the ellipsis
+      // only when the beginning of the value has scrolled out of view.
+      let start = 0;
+      let cells = 0;
+      for (const ch of text) {
+        cells += codePointWidth(ch.codePointAt(0)!);
+        while (cells + (start ? 1 : 0) > available) {
+          const first = text.codePointAt(start)!;
+          cells -= codePointWidth(first);
+          start += first > 0xffff ? 2 : 1;
         }
-        shown = fg(COLORS.fg, "…" + tail);
-      } else {
-        shown = fg(COLORS.fg, text);
       }
+      shown = fg(COLORS.fg, start ? "…" + text.slice(start) : text) + caret;
     }
-    const inner = padEndVisible(shown, Math.max(0, width - 2));
-    const caret = focused ? fg(COLORS.accent, "▌") : " ";
-    const content = fg(COLORS.muted, "[") + inner + fg(COLORS.muted, "]") + caret;
-    return content;
+    return fg(COLORS.muted, "[") + padEndVisible(shown, innerWidth) + fg(COLORS.muted, "]");
   }
 
   renderFormFieldLine(
@@ -3089,8 +3087,8 @@ export class GateApp {
     lines.push(styledLine("", width));
     if (form.error) lines.push(...this.renderBanner(form.error, "error", width));
     if (form.notice) lines.push(...this.renderBanner(form.notice, "info", width));
-    const inputWidth = Math.max(18, width - 24);
     const labelWidth = Math.min(16, Math.max(8, Math.floor(width * 0.25)));
+    const inputWidth = Math.min(width - labelWidth - 3, Math.max(18, width - 24));
     const fieldIndicator = (index: number) => (form.focus === index ? fg(COLORS.accent, "› ") : "  ");
 
     lines.push(
@@ -3222,8 +3220,8 @@ export class GateApp {
     lines.push(styledLine("  " + bold(fg(COLORS.fg, view.editingSlot ? "修改自定义请求头" : "添加自定义请求头")), width));
     lines.push(styledLine("", width));
     if (view.error) lines.push(...this.renderBanner(view.error, "error", width));
-    const inputWidth = Math.max(16, width - 24);
     const labelWidth = Math.min(10, Math.max(6, Math.floor(width * 0.2)));
+    const inputWidth = Math.min(width - labelWidth - 3, Math.max(16, width - 24));
     const marker = (idx: number) => (view.focus === idx ? fg(COLORS.accent, "› ") : "  ");
     const valuePlaceholder = view.editingSlot
       ? target?.value === null
@@ -3298,8 +3296,7 @@ export class GateApp {
     if (view.error) lines.push(...this.renderBanner(view.error, "error", width));
     if (view.notice) lines.push(...this.renderBanner(view.notice, "warning", width));
     const searchFocused = view.focus === "search";
-    const searchMarker = searchFocused ? fg(COLORS.accent, "› ") : "  ";
-    const searchWidth = Math.max(16, width - 16);
+    const searchWidth = Math.min(width - 8, Math.max(16, width - 16));
     const searchBox = this.inputBox(view.query, searchFocused, searchWidth, {
       placeholder: "搜索模型 ID（按 / 聚焦）",
     });
@@ -3384,8 +3381,8 @@ export class GateApp {
     lines.push(styledLine("  " + bold(fg(COLORS.fg, title)) + fg(COLORS.muted, ` · ${safeText(provider?.name ?? "")}`), width));
     lines.push(styledLine("", width));
     if (view.error) lines.push(...this.renderBanner(view.error, "error", width));
-    const inputWidth = Math.max(14, Math.min(36, width - 34));
-    const labelWidth = Math.min(24, Math.max(12, Math.floor(width * 0.34)));
+    const labelWidth = Math.min(24, Math.floor(width / 3));
+    const inputWidth = Math.min(width - labelWidth - 3, Math.max(14, Math.min(36, width - 34)));
     const marker = (idx: number) => (view.focus === idx ? fg(COLORS.accent, "› ") : "  ");
     const inputLine = (idx: number, label: string, value: string, placeholder?: string) =>
       this.renderFormFieldLine(
