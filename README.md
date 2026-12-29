@@ -80,35 +80,51 @@ docs/
 
 > 如果本机同时安装了多个 Pi，请先确认 `pi --version` 为 `1.8.0` 再执行安装命令。本机另有一个 nvm 路径下的 Pi `1.4.0`，不属于本次验证目标。
 
-### omp 安装
+### 从 GitHub 直接安装（无需手动 git clone）
+
+宿主会自动从 GitHub 下载并缓存代码到自己的插件目录，不需要手动执行 `git clone`。
+
+#### omp
 
 ```bash
-omp plugin install /path/to/Customed-Gate
+omp plugin install git:github.com/TianyaSKY/Customed-Gate
 omp plugin list          # 应显示 customed-gate@0.1.0
 omp plugin uninstall customed-gate
 ```
 
-单次试用可不安装：
+#### Pi
 
 ```bash
-omp -e /path/to/Customed-Gate/src/adapters/omp/index.ts
+pi install git:github.com/TianyaSKY/Customed-Gate
+pi list                  # 应包含 git:github.com/TianyaSKY/Customed-Gate
+pi remove git:github.com/TianyaSKY/Customed-Gate
 ```
 
-### Pi 安装
+### 本地路径安装（开发 / 离线）
+
+如果代码已经在本地目录：
 
 ```bash
+# omp
+omp plugin install /path/to/Customed-Gate
+omp plugin uninstall customed-gate
+
+# Pi
 pi install /path/to/Customed-Gate
-pi list                  # 应包含 Customed-Gate
 pi remove /path/to/Customed-Gate
 ```
 
-单次试用可不安装：
+### 单次试用（不安装）
 
 ```bash
+# omp
+omp -e /path/to/Customed-Gate/src/adapters/omp/index.ts
+
+# Pi
 pi -e /path/to/Customed-Gate
 ```
 
-`package.json` 同时声明 `pi.extensions` 与 `omp.extensions`，但两端独立安装：安装到一端不会自动安装到另一端；每个宿主只加载自身适配器，不会重复注册命令或登录项。
+说明：`package.json` 同时声明 `pi.extensions` 与 `omp.extensions`，但两端独立安装：安装到一端不会自动安装到另一端；每个宿主只加载自身适配器，不会重复注册命令或登录项。
 
 ## 使用说明
 
