@@ -138,5 +138,5 @@ node --test test/*.test.ts
 ## 7. 清理与隔离确认
 
 - 自动化测试与端到端验证产物仅位于 `/tmp/cg-*`（临时 HOME、项目目录、模拟服务、PTY 驱动脚本与日志），不属于发布包。
-- 发布目录 `/home/tianya/tools/Customed-Gate` 仅包含源码、单元测试、文档与 `docs/media` 演示视频，无临时日志或凭据；演示视频使用本地模拟中转与占位密钥录制。
+- 发布目录 `/home/tianya/tools/Customed-Gate` 仅包含源码、单元测试、文档、`docs/images` 界面配图与 `docs/media` 演示视频，无临时日志或凭据；演示视频使用本地模拟中转与占位密钥录制。
 - 真实用户配置（`/home/tianya/.omp`、`/home/tianya/.pi`）在验证期间未被插件或测试写入。

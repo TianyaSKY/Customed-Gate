@@ -14,6 +14,10 @@
 - **安全隔离**：密钥与请求头遮蔽输入；使用宿主原生凭据存储；两端状态与凭据完全隔离；缺凭据 fail-closed；外部明文 HTTP 二次确认；跨来源重定向阻断。
 - **实测宿主**：omp `19.8.15`、Pi `1.8.0`。
 
+![架构图](docs/images/architecture.png)
+
+*架构：共享核心统一处理协议、同步、安全与界面；omp 与 Pi 适配器独立接入原生凭据和运行时，状态与凭据完全隔离。*
+
 ## 演示视频
 
 使用本地模拟中转与占位密钥录制，不含真实凭据。
@@ -23,6 +27,24 @@
 | 功能与架构说明 | [GIF](docs/media/overview.gif) · [MP4](docs/media/overview.mp4) |
 | omp 实操（添加、模型管理、测试连接、对话） | [GIF](docs/media/demo-omp.gif) · [MP4](docs/media/demo-omp.mp4) |
 | Pi 实操（添加、模型管理、测试连接、对话） | [GIF](docs/media/demo-pi.gif) · [MP4](docs/media/demo-pi.mp4) |
+
+## 界面说明
+
+![服务商管理界面](docs/images/gate-home.png)
+
+*服务商管理：API Key 仅显示末四位，展示启用模型数量，以及管理模型、更新、修改、测试连接和删除入口。*
+
+![模型管理界面](docs/images/models.png)
+
+*模型管理：支持搜索、单项/批量启停与参数编辑；禁用操作立即生效，其他服务商不受影响。*
+
+![测试连接确认](docs/images/test-connection.png)
+
+*测试连接：发送前明确显示目标模型与费用提示；取消不会发送任何请求，测试不会切换当前会话模型。*
+
+![原生模型对话](docs/images/native-chat.png)
+
+*原生对话：通过宿主原生 `/model` 选择模型后即可对话，请求使用已保存的 API Key 与自定义请求头。*
 
 ## 快速安装
 
