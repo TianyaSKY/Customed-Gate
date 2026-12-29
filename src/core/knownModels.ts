@@ -173,56 +173,35 @@ const KNOWN_MODELS: Record<string, KnownModelInfo> = {
 };
 
 export function knownModelInfo(id: string): KnownModelInfo | undefined {
-  return KNOWN_MODELS[id.trim().toLowerCase()];
+  const key = id.trim().toLowerCase();
+  return Object.hasOwn(KNOWN_MODELS, key) ? KNOWN_MODELS[key] : undefined;
 }
 
 export function defaultParamsFor(id: string): EffectiveModelParams {
-  const known = knownModelInfo(id);
-  if (!known) {
-    return {
-      contextWindow: DEFAULT_CONTEXT_WINDOW,
-      maxOutput: DEFAULT_MAX_OUTPUT,
-      images: false,
-      reasoning: false,
-      inputCost: undefined,
-      outputCost: undefined,
-    };
-  }
-  return {
-    contextWindow: known.contextWindow,
-    maxOutput: known.maxOutput,
-    images: known.images,
-    reasoning: known.reasoning,
-    inputCost: known.inputCost,
-    outputCost: known.outputCost,
-  };
+  return resolveModelParams(id, undefined);
 }
 
 export function resolveModelParams(
   id: string,
   overrides: ModelParamsOverride | undefined,
+  discovered?: Partial<EffectiveModelParams>,
+  catalog?: Partial<EffectiveModelParams>,
 ): EffectiveModelParams {
-  const base = defaultParamsFor(id);
-  if (!overrides) return base;
-  const inputCost =
-    overrides.inputCost === null
-      ? undefined
-      : overrides.inputCost !== undefined
-        ? overrides.inputCost
-        : base.inputCost;
-  const outputCost =
-    overrides.outputCost === null
-      ? undefined
-      : overrides.outputCost !== undefined
-        ? overrides.outputCost
-        : base.outputCost;
+  const known = knownModelInfo(id);
+  const output = overrides?.maxOutput ?? discovered?.maxOutput ?? catalog?.maxOutput ?? known?.maxOutput ?? DEFAULT_MAX_OUTPUT;
+  const contextWindow = overrides?.contextWindow ?? discovered?.contextWindow ?? catalog?.contextWindow ??
+    known?.contextWindow ?? Math.max(DEFAULT_CONTEXT_WINDOW, output);
   return {
-    contextWindow: overrides.contextWindow ?? base.contextWindow,
-    maxOutput: overrides.maxOutput ?? base.maxOutput,
-    images: overrides.images ?? base.images,
-    reasoning: overrides.reasoning ?? base.reasoning,
-    inputCost,
-    outputCost,
+    contextWindow,
+    // A relay can impose a smaller window than the publisher. Keep the stored
+    // override intact in case that limit is lifted on a later sync.
+    maxOutput: Math.min(output, contextWindow),
+    images: overrides?.images ?? discovered?.images ?? catalog?.images ?? known?.images ?? false,
+    reasoning: overrides?.reasoning ?? discovered?.reasoning ?? catalog?.reasoning ?? known?.reasoning ?? false,
+    inputCost: overrides?.inputCost === null ? undefined :
+      overrides?.inputCost ?? discovered?.inputCost ?? catalog?.inputCost ?? known?.inputCost,
+    outputCost: overrides?.outputCost === null ? undefined :
+      overrides?.outputCost ?? discovered?.outputCost ?? catalog?.outputCost ?? known?.outputCost,
   };
 }
 
@@ -266,9 +245,10 @@ export function buildModelOverrideForSave(
   id: string,
   existing: ModelRecord | undefined,
   input: ModelParamInput,
+  catalog?: Partial<EffectiveModelParams>,
 ): ModelParamsOverride {
-  const base = resolveModelParams(id, undefined);
-  const previous = existing ? resolveModelParams(id, existing.params) : base;
+  const base = resolveModelParams(id, undefined, existing?.discovered, catalog);
+  const previous = existing ? resolveModelParams(id, existing.params, existing.discovered, catalog) : base;
   const override: ModelParamsOverride = {};
 
   if (input.contextWindow === previous.contextWindow) {
@@ -316,8 +296,11 @@ export function formatPrice(price: number | undefined): string {
 }
 
 export function formatNumber(value: number): string {
-  if (Number.isInteger(value)) return String(value);
-  return String(Number(value.toFixed(6)));
+  // The editor accepts decimal notation. Rounding a catalog price here would
+  // turn an untouched field into a manual override on save.
+  const text = String(value);
+  if (!text.includes("e")) return text;
+  return value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 17 });
 }
 
 export function hasAnyOverride(params: ModelParamsOverride): boolean {

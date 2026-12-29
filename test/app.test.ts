@@ -61,7 +61,7 @@ async function seedProvider(env: TestEnv, name: string, ids: string[], baseUrl =
   });
   assert.equal(prepared.ok, true);
   if (!prepared.ok) throw new Error(prepared.error);
-  const committed = await env.service.commitAdd(prepared.prepared, { remoteIds: ids });
+  const committed = await env.service.commitAdd(prepared.prepared, { remoteModels: ids.map((id) => ({ id })) });
   assert.equal(committed.ok, true);
   if (!committed.ok) throw new Error(committed.error);
   return committed.provider;
@@ -171,6 +171,24 @@ test("models view handles 300 models: search, single toggle, scoped batch action
   await tick();
   text = screen();
   assert.match(text, /已启用 300 \/ 300/);
+});
+
+test("model form displays host parameters without pinning automatic prices when saved", async () => {
+  const env = await makeServiceEnv();
+  env.runtime.lookupModel = (id) => id === "publisher/chat"
+    ? { contextWindow: 262144, maxOutput: 65536, inputCost: 0.12345678, reasoning: true }
+    : undefined;
+  const provider = await seedProvider(env, "Main", ["publisher/chat"]);
+  const { app, screen } = makeApp(env);
+  app.handleInput("m");
+  app.handleInput("\r");
+  assert.match(screen(), /262144/);
+  assert.match(screen(), /65536/);
+  assert.match(screen(), /0\.12345678/);
+  app.handleInput("\r");
+  await tick();
+  assert.match(screen(), /Main · 管理模型/);
+  assert.deepEqual(env.service.getProvider(provider.id)!.models[0].params, {});
 });
 
 test("delete blocks current provider; cancel modal preserves data; validation and params errors show", async () => {

@@ -125,7 +125,15 @@ test("syncModels handles add, keep, remove, manual merge, duplicates and missing
     { id: "manual-keep", enabled: false, manual: true, params: { images: true } },
     { id: "manual-remote", enabled: true, manual: true, params: { maxOutput: 100 } },
   ];
-  const result = syncModels(local, ["keep", "new-a", "new-a", "manual-remote", "new-b"]);
+  const result = syncModels(local, [
+    { id: " keep " },
+    { id: "   " },
+    { id: "new-a", discovered: { images: false, inputCost: 0 } },
+    { id: " new-a ", discovered: { images: true } },
+    { id: "manual-remote" },
+    { id: "new-b", discovered: {} },
+  ]);
+  assert.equal(result.metadataChanged, false);
   assert.deepEqual(result.added, ["new-a", "new-b"]);
   assert.deepEqual(result.removed, ["gone"]);
   assert.deepEqual(
@@ -140,6 +148,43 @@ test("syncModels handles add, keep, remove, manual merge, duplicates and missing
   assert.equal(merged?.params.maxOutput, 100);
   assert.equal(result.models.find((m) => m.id === "new-a")?.enabled, true);
   assert.equal(result.models.find((m) => m.id === "new-a")?.manual, false);
+  assert.deepEqual(result.models.find((m) => m.id === "new-a")?.discovered, { images: false, inputCost: 0 });
+  assert.equal("discovered" in result.models.find((m) => m.id === "new-b")!, false);
+});
+
+test("syncModels replaces discovered metadata independently of overrides and field order", () => {
+  const model: ModelRecord = {
+    id: "custom",
+    enabled: false,
+    manual: true,
+    params: { images: true, inputCost: null },
+    discovered: { images: true, outputCost: 1 },
+  };
+  const result = syncModels([model], [{ id: model.id, discovered: { images: false, inputCost: 0 } }]);
+  assert.equal(result.metadataChanged, true);
+  assert.deepEqual(result.added, []);
+  assert.deepEqual(result.removed, []);
+  assert.deepEqual(result.models, [{ ...model, discovered: { images: false, inputCost: 0 } }]);
+  assert.deepEqual(model.discovered, { images: true, outputCost: 1 });
+
+  const reordered = syncModels(result.models, [{ id: model.id, discovered: { inputCost: 0, images: false } }]);
+  assert.equal(reordered.metadataChanged, false);
+  const repriced = syncModels(result.models, [{ id: model.id, discovered: { inputCost: 1, images: false } }]);
+  assert.equal(repriced.metadataChanged, true);
+});
+
+test("syncModels clears stale metadata for ID-only results and missing manual models", () => {
+  const synced = { id: "synced", enabled: false, manual: false, params: { reasoning: true } };
+  const manual = { id: "manual", enabled: true, manual: true, params: { maxOutput: 100 } };
+  const result = syncModels(
+    [
+      { ...synced, discovered: { reasoning: false } },
+      { ...manual, discovered: { maxOutput: 200 } },
+    ],
+    [{ id: synced.id }],
+  );
+  assert.equal(result.metadataChanged, true);
+  assert.deepEqual(result.models, [synced, manual]);
 });
 
 test("maskSecret shows at most last four chars and never fully shows short secrets", () => {
@@ -161,6 +206,50 @@ test("display width utilities handle CJK and ANSI", () => {
   assert.deepEqual(wrapText("中文换行测试", 4), ["中文", "换行", "测试"]);
 });
 
+test("parseState validates discovered fields independently without treating them as overrides", () => {
+  const model = { id: "custom", enabled: true, manual: false, params: { inputCost: null } };
+  const provider = {
+    id: "customed-gate-test",
+    name: "Test",
+    baseUrl: "https://example.com",
+    protocol: "openai-completions",
+    headers: [],
+    models: [
+      {
+        ...model,
+        discovered: {
+          contextWindow: 8192, maxOutput: 1024, images: false, reasoning: true,
+          inputCost: 0, outputCost: 1.5, raw: "discard",
+        },
+      },
+      {
+        ...model, id: "invalid",
+        discovered: {
+          contextWindow: Number.MAX_SAFE_INTEGER + 1, maxOutput: 0.5, images: "false",
+          reasoning: 1, inputCost: null, outputCost: -1,
+        },
+      },
+      {
+        ...model, id: "partial",
+        discovered: { contextWindow: -1, maxOutput: 0, inputCost: Infinity, outputCost: 0 },
+      },
+      { ...model, id: "legacy" },
+    ],
+  };
+  const state = parseState({ ...emptyState("omp"), providers: [provider] }, "omp");
+  assert.deepEqual(state.providers[0]!.models, [
+    {
+      ...model,
+      discovered: {
+        contextWindow: 8192, maxOutput: 1024, images: false, reasoning: true, inputCost: 0, outputCost: 1.5,
+      },
+    },
+    { ...model, id: "invalid" },
+    { ...model, id: "partial", discovered: { outputCost: 0 } },
+    { ...model, id: "legacy" },
+  ]);
+});
+
 test("store persists atomically per host and rejects cross-host state", async () => {
   const dir = await makeTempDir();
   const ompStore = new GateStore(dir, "omp");
@@ -177,11 +266,20 @@ test("store persists atomically per host and rejects cross-host state", async ()
     protocol: "openai-completions",
     manual: false,
     headers: [{ name: "X-Client", slot: "h1" }],
-    models: [{ id: "gpt-4o", enabled: true, manual: false, params: { contextWindow: 64000 } }],
+    models: [{
+      id: "gpt-4o",
+      enabled: true,
+      manual: false,
+      params: { contextWindow: 64000 },
+      discovered: { contextWindow: 128000, images: false, inputCost: 0 },
+    }],
     createdAt: 1,
     updatedAt: 2,
   });
-  await ompStore.save(state);
+  const provider = state.providers[0]!;
+  const model = provider.models[0]!;
+  const discovered = { ...model.discovered, raw: "secret-value", outputCost: -1 };
+  await ompStore.save({ ...state, providers: [{ ...provider, models: [{ ...model, discovered }] }] });
   const loaded = await ompStore.load();
   assert.deepEqual(loaded, state);
   const raw = await readFile(ompStore.filePath, "utf8");

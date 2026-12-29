@@ -11,7 +11,8 @@ import {
   openAIResponsesApi,
 } from "@earendil-works/pi-ai/compat";
 import { GateApp, type GateAppResult, type GateInitialAction } from "../../core/app.ts";
-import { resolveModelParams } from "../../core/knownModels.ts";
+import { getModels, getProviders } from "@earendil-works/pi-ai";
+import { createModelLookup } from "../../core/catalog.ts";
 import { GateService, type HostRuntime, type SecretBackend } from "../../core/service.ts";
 import { GateStore } from "../../core/store.ts";
 import {
@@ -67,7 +68,7 @@ function protocolStreams(protocol: ProtocolId): { stream: Function; streamSimple
   return cachedStreams[protocol];
 }
 
-function buildPiProvider(record: ProviderRecord): any {
+function buildPiProvider(record: ProviderRecord, service: GateService) {
   const headerEnvKeys = record.headers.map((header) => ({
     name: header.name,
     envKey: headerEnvKey(header.slot),
@@ -79,7 +80,7 @@ function buildPiProvider(record: ProviderRecord): any {
     record.models
       .filter((model) => model.enabled)
       .map((model) => {
-        const effective = resolveModelParams(model.id, model.params);
+        const effective = service.effectiveParams(model);
         return {
           type: "chat",
           id: model.id,
@@ -227,6 +228,9 @@ export default async function piExtension(pi: ExtensionAPI): Promise<void> {
   };
 
   const runtime: HostRuntime = {
+    lookupModel: createModelLookup(function* () {
+      for (const provider of getProviders()) yield* getModels(provider);
+    }),
     getCurrentModel(): CurrentModelRef | undefined {
       const model = latestCtx?.model;
       if (!model || typeof model.provider !== "string" || typeof model.id !== "string") return undefined;
@@ -242,7 +246,8 @@ export default async function piExtension(pi: ExtensionAPI): Promise<void> {
         }
       }
       for (const provider of next.providers) {
-        pi.registerProvider(buildPiProvider(provider) as any);
+        const config = buildPiProvider(provider, service);
+        pi.registerProvider(config as Parameters<ExtensionAPI["registerProvider"]>[0]);
       }
       if (latestCtx?.modelRegistry?.refresh) {
         await latestCtx.modelRegistry.refresh({ allowNetwork: false });

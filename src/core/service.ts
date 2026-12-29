@@ -1,3 +1,4 @@
+import type { ModelLookup } from "./catalog.ts";
 import type { FetchLike } from "./http.ts";
 import {
   buildModelOverrideForSave,
@@ -20,6 +21,7 @@ import {
   type ModelParamsOverride,
   type ModelRecord,
   type ProviderRecord,
+  type RemoteModel,
   type UpdateResult,
 } from "./types.ts";
 import {
@@ -31,7 +33,6 @@ import {
   isPlainObject,
   maskSecret,
   shortId,
-  uniqueStrings,
 } from "./util.ts";
 import { parseBaseUrl as parseUrl, requiresHttpRiskConfirmation } from "./url.ts";
 
@@ -45,6 +46,7 @@ export interface SecretBackend {
 }
 
 export interface HostRuntime {
+  lookupModel?: ModelLookup;
   getCurrentModel(): CurrentModelRef | undefined;
   applyState(next: GateState, previous: GateState | undefined): Promise<void>;
 }
@@ -102,6 +104,7 @@ export interface CommitOk {
   provider: ProviderRecord;
   added?: string[];
   removed?: string[];
+  metadataChanged?: boolean;
   currentModelRemoved?: boolean;
 }
 
@@ -506,7 +509,7 @@ export class GateService {
     };
   }
 
-  async fetchModels(prepared: PreparedDraft): Promise<ProtocolResult<string[]>> {
+  async fetchModels(prepared: PreparedDraft): Promise<ProtocolResult<RemoteModel[]>> {
     return listModels({
       baseUrl: prepared.normalized.baseUrl,
       protocol: prepared.normalized.protocol,
@@ -530,19 +533,18 @@ export class GateService {
 
   async commitAdd(
     prepared: PreparedDraft,
-    options?: { remoteIds?: string[]; manualOverride?: boolean },
+    options?: { remoteModels?: RemoteModel[]; manualOverride?: boolean },
   ): Promise<CommitResult> {
     if (prepared.mode !== "add") return { ok: false, error: "内部错误：提交的不是新增配置" };
     const previousState = this.state;
     const manual = options?.manualOverride === true ? true : prepared.normalized.manual;
     let models: ModelRecord[] = [];
     if (!manual) {
-      if (!options?.remoteIds) {
+      if (!options?.remoteModels) {
         return { ok: false, error: "尚未获取到有效的模型列表，未保存配置" };
       }
-      const ids = uniqueStrings(options.remoteIds.map((id) => id.trim()).filter(Boolean));
-      if (ids.length === 0) return { ok: false, error: "服务端返回了空模型列表，未保存配置" };
-      models = ids.map((id) => ({ id, enabled: true, manual: false, params: {} }));
+      models = syncModels([], options.remoteModels).models;
+      if (!models.length) return { ok: false, error: "服务端返回了空模型列表，未保存配置" };
     }
     const now = Date.now();
     const provider: ProviderRecord = {
@@ -614,7 +616,7 @@ export class GateService {
 
   async commitEdit(
     prepared: PreparedDraft,
-    options?: { remoteIds?: string[]; manualOverride?: boolean },
+    options?: { remoteModels?: RemoteModel[]; manualOverride?: boolean },
   ): Promise<CommitResult> {
     if (prepared.mode !== "edit" || !prepared.existing) {
       return { ok: false, error: "内部错误：提交的不是修改配置" };
@@ -627,16 +629,18 @@ export class GateService {
     let models = existing.models;
     let added: string[] | undefined;
     let removed: string[] | undefined;
+    let metadataChanged = false;
     let currentModelRemoved = false;
 
     if (!manual && !prepared.renameOnly) {
-      if (!options?.remoteIds) {
+      if (!options?.remoteModels) {
         return { ok: false, error: "尚未获取到有效的模型列表，未保存修改" };
       }
-      const synced = syncModels(existing.models, options.remoteIds);
+      const synced = syncModels(existing.models, options.remoteModels);
       models = synced.models;
       added = synced.added;
       removed = synced.removed;
+      metadataChanged = synced.metadataChanged;
       const current = this.runtime.getCurrentModel();
       if (current && current.providerId === existing.id && synced.removed.includes(current.modelId)) {
         currentModelRemoved = true;
@@ -715,7 +719,7 @@ export class GateService {
         await this.restoreSecrets(existing.id, keyWritten ? oldKey : undefined, keyWritten, touchedSlots, oldHeaderValues);
         return { ok: false, error: persisted.error };
       }
-      return { ok: true, provider: updated, added, removed, currentModelRemoved };
+      return { ok: true, provider: updated, added, removed, metadataChanged, currentModelRemoved };
     } catch (error) {
       this.state = previousState;
       await this.restoreSecrets(existing.id, oldKey, keyWritten, touchedSlots, oldHeaderValues);
@@ -907,7 +911,7 @@ export class GateService {
       };
     }
 
-    const changed = synced.added.length > 0 || synced.removed.length > 0;
+    const changed = synced.metadataChanged || synced.added.length > 0 || synced.removed.length > 0;
     return {
       providerId: provider.id,
       name: provider.name,
@@ -1050,18 +1054,12 @@ export class GateService {
       (provider) => {
         const existingIndex = provider.models.findIndex((model) => model.id === id);
         const existing = existingIndex >= 0 ? provider.models[existingIndex] : undefined;
-        if (input.editing) {
-          if (!existing) throw new Error(`模型「${id}」不存在，无法修改参数`);
-          const params = buildModelOverrideForSave(id, existing, input);
-          savedModel = { ...existing, params };
-        } else if (existing) {
-          merged = true;
-          const params = buildModelOverrideForSave(id, existing, input);
-          savedModel = { ...existing, manual: true, params };
-        } else {
-          const params = buildModelOverrideForSave(id, undefined, input);
-          savedModel = { id, enabled: true, manual: true, params };
-        }
+        if (input.editing && !existing) throw new Error(`模型「${id}」不存在，无法修改参数`);
+        const params = buildModelOverrideForSave(id, existing, input, this.runtime.lookupModel?.(id));
+        merged = !!existing && !input.editing;
+        savedModel = existing
+          ? { ...existing, manual: existing.manual || merged, params }
+          : { id, enabled: true, manual: true, params };
         const models = provider.models.slice();
         if (existingIndex >= 0) models[existingIndex] = savedModel;
         else models.push(savedModel);
@@ -1086,7 +1084,7 @@ export class GateService {
     return this.runtime.getCurrentModel();
   }
 
-  static effectiveParams(id: string, params: ModelParamsOverride): EffectiveModelParams {
-    return resolveModelParams(id, params);
+  effectiveParams(model: RemoteModel & { params?: ModelParamsOverride }): EffectiveModelParams {
+    return resolveModelParams(model.id, model.params, model.discovered, this.runtime.lookupModel?.(model.id));
   }
 }

@@ -3,7 +3,7 @@
 为 omp 与 Pi Coding Agent 提供自定义 LLM 服务商（中转站）管理的独立双宿主插件。通过原生 `/login`、`/gate` 和 `/model` 工作，不修改宿主源码或 `models.yml` / `models.json`，无需重启会话。
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-45%20passing-brightgreen.svg)](#开发与测试)
+[![Tests](https://img.shields.io/badge/tests-node%20--test-blue.svg)](#开发与测试)
 
 ## 介绍
 
@@ -98,6 +98,8 @@ pi -e /path/to/Customed-Gate
 3. 填写名称、协议、Base URL、API Key（遮蔽输入）及可选请求头，提交后自动获取模型。
 4. 通过原生 `/model` 选择模型并对话。
 
+模型参数按字段取值：手动设置优先，其次是服务商列表明确返回的参数，再按完整模型 ID 匹配当前宿主内置目录和插件已知模型。缺少可靠信息时使用保守默认值，未知价格不按免费展示。目录价格仅供参考，以服务商实际计费为准。已有服务商按 `U` 更新即可获取列表中的参数，不会覆盖手动设置。
+
 `/gate` 常用按键：`A` 添加、`M` 管理模型、`U` 更新、`Shift+U` 更新全部、`E` 修改、`T` 测试连接、`D` 删除、`Enter` 确认、`Esc` 返回。完整子命令：`/gate add|edit|delete|models|update|update all`。
 
 ## 安全与存储
@@ -117,7 +119,7 @@ node --test test/*.test.ts
 npm test
 ```
 
-当前 45 项测试全部通过，覆盖参数校验、协议请求、同步规则、服务层回滚、凭据隔离、URL/重定向安全及 UI 控制器。真实宿主验收结果见 [docs/verification.md](docs/verification.md)。
+测试覆盖模型参数识别与校验、协议请求、同步规则、服务层回滚、凭据隔离、URL/重定向安全及 UI 控制器。真实宿主验收结果见 [docs/verification.md](docs/verification.md)。
 
 ## 许可证
 

@@ -5,7 +5,7 @@ import path from "node:path";
 import type { HostRuntime, SecretBackend } from "../src/core/service.ts";
 import { GateService } from "../src/core/service.ts";
 import { GateStore } from "../src/core/store.ts";
-import type { CurrentModelRef, GateState, HostId } from "../src/core/types.ts";
+import type { CurrentModelRef, GateState, HostId, RemoteModel } from "../src/core/types.ts";
 
 export interface RecordedRequest {
   method: string;
@@ -110,6 +110,7 @@ export class MemorySecrets implements SecretBackend {
 }
 
 export class FakeRuntime implements HostRuntime {
+  lookupModel?: HostRuntime["lookupModel"];
   current: CurrentModelRef | undefined;
   applied: Array<{ next: GateState; previous: GateState | undefined }> = [];
   failNext = false;
@@ -190,13 +191,13 @@ export async function createProviderViaService(
   };
   const prepared = await env.service.prepareDraft(draft);
   if (!prepared.ok) throw new Error(`prepare failed: ${prepared.error}`);
-  let remoteIds: string[] | undefined;
+  let remoteModels: RemoteModel[] | undefined;
   if (!draft.manual) {
     const fetched = await env.service.fetchModels(prepared.prepared);
     if (!fetched.ok) throw new Error(`fetch failed: ${fetched.message}`);
-    remoteIds = fetched.value;
+    remoteModels = fetched.value;
   }
-  const committed = await env.service.commitAdd(prepared.prepared, { remoteIds });
+  const committed = await env.service.commitAdd(prepared.prepared, { remoteModels });
   if (!committed.ok) throw new Error(`commit failed: ${committed.error}`);
   return { providerId: committed.provider.id, apiKey: draft.apiKey };
 }

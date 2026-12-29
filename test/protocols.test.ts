@@ -18,7 +18,7 @@ test("OpenAI Chat Completions lists models with auth and custom headers and send
     });
     assert.equal(result.ok, true);
     if (!result.ok) return;
-    assert.deepEqual(result.value, ["gpt-4o", "gpt-4o-mini"]);
+    assert.deepEqual(result.value, [{ id: "gpt-4o" }, { id: "gpt-4o-mini" }]);
     assert.equal(server.requests.length, 1);
     const req = server.requests[0];
     assert.equal(req.method, "GET");
@@ -42,7 +42,7 @@ test("OpenAI Responses lists models using its protocol endpoint", async () => {
       credentials: { apiKey: "sk-resp-0001", headers: {} },
     });
     assert.equal(result.ok, true);
-    if (result.ok) assert.deepEqual(result.value, ["o4-mini"]);
+    if (result.ok) assert.deepEqual(result.value, [{ id: "o4-mini" }]);
     assert.equal(server.requests[0].url, "/relay/v1/models");
     assert.equal(server.requests[0].headers.authorization, "Bearer sk-resp-0001");
   } finally {
@@ -50,13 +50,97 @@ test("OpenAI Responses lists models using its protocol endpoint", async () => {
   }
 });
 
+test("relay metadata distinguishes input modalities, supported reasoning and per-token pricing", async () => {
+  const result = await listModels({
+    baseUrl: "https://relay.example.com/v1",
+    protocol: "openai-completions",
+    credentials: { apiKey: "k", headers: {} },
+    fetchImpl: async () => Response.json({
+      data: [
+        {
+          id: "multimodal",
+          context_length: 128000,
+          top_provider: { context_length: 64000, max_completion_tokens: 8192 },
+          architecture: { input_modalities: ["text", "image"] },
+          supported_parameters: ["temperature", "reasoning"],
+          pricing: { prompt: "0.0000025", completion: 0.00001, request: "5" },
+        },
+        {
+          id: "partial",
+          top_provider: { context_length: 32000 },
+          architecture: { input_modalities: ["text"], output_modalities: ["image"] },
+          supported_parameters: ["temperature"],
+          pricing: { prompt: "0", completion: "-1" },
+        },
+        {
+          id: "direct",
+          contextWindow: 4096, maxOutput: 512, images: false, reasoning: true, inputCost: 0.5, outputCost: 0,
+          pricing: { prompt: "0.001" },
+        },
+      ],
+    }),
+  });
+  assert.deepEqual(result, { ok: true, value: [
+    { id: "multimodal", discovered: {
+      contextWindow: 128000, maxOutput: 8192, images: true, reasoning: true, inputCost: 2.5, outputCost: 10,
+    } },
+    { id: "partial", discovered: { contextWindow: 32000, images: false, inputCost: 0 } },
+    { id: "direct", discovered: {
+      contextWindow: 4096, maxOutput: 512, images: false, reasoning: true, inputCost: 0.5, outputCost: 0,
+    } },
+  ] });
+});
+
+test("malformed or ambiguous metadata does not invalidate IDs or supply defaults", async () => {
+  const result = await listModels({
+    baseUrl: "https://relay.example.com/v1",
+    protocol: "openai-responses",
+    credentials: { apiKey: "k", headers: {} },
+    fetchImpl: async () => Response.json([
+      " bare ",
+      { id: "eur", pricing: { currency: "EUR", prompt: "0.000005" } },
+      { id: "bulk", pricing: { unit: "million", completion: "1.2" } },
+      {
+        id: "invalid", context_length: 0, max_output_tokens: 1.1, images: "true", reasoning: 1,
+        inputCost: -1, outputCost: "2", pricing: { prompt: "0x01", completion: "1e308" },
+        architecture: { input_modalities: [null] }, supported_parameters: ["reasoning_like"],
+        discovered: { images: true }, secret: "not a parameter",
+      },
+      {
+        model: "partial", contextWindow: Number.MAX_SAFE_INTEGER + 1, max_completion_tokens: 2000,
+        input_modalities: [], pricing: { prompt: "", completion: "2e-6" },
+        supported_parameters: ["reasoning_effort"],
+      },
+    ]),
+  });
+  assert.deepEqual(result, { ok: true, value: [
+    { id: "bare" }, { id: "eur" }, { id: "bulk" }, { id: "invalid" },
+    { id: "partial", discovered: { maxOutput: 2000, reasoning: true, outputCost: 2 } },
+  ] });
+});
+
 test("Anthropic lists models with x-api-key/version and pagination via after_id", async () => {
   const server = await startMockServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.searchParams.get("after_id") === "m2") {
-      json(res, 200, { data: [{ id: "m3" }], has_more: false });
+      json(res, 200, {
+        data: [
+          { id: "m3" },
+          { id: " m1 ", max_input_tokens: 1000, max_tokens: 8192, capabilities: { thinking: { supported: true } } },
+        ],
+        has_more: false,
+      });
     } else {
-      json(res, 200, { data: [{ id: "m1" }, { id: "m2" }], has_more: true, last_id: "m2" });
+      json(res, 200, {
+        data: [
+          {
+            id: "m1", max_input_tokens: 200000,
+            capabilities: { thinking: { supported: false }, image_input: { supported: true } },
+          },
+          { id: "m2" },
+        ],
+        has_more: true, last_id: "m2",
+      });
     }
   });
   try {
@@ -67,7 +151,10 @@ test("Anthropic lists models with x-api-key/version and pagination via after_id"
     });
     assert.equal(result.ok, true);
     if (!result.ok) return;
-    assert.deepEqual(result.value, ["m1", "m2", "m3"]);
+    assert.deepEqual(result.value, [
+      { id: "m1", discovered: { contextWindow: 200000, maxOutput: 8192, images: true, reasoning: false } },
+      { id: "m2" }, { id: "m3" },
+    ]);
     assert.equal(server.requests.length, 2);
     assert.equal(server.requests[0].url, "/proxy/v1/models?limit=1000");
     assert.equal(server.requests[0].headers["x-api-key"], "sk-ant-0002");
@@ -88,7 +175,10 @@ test("Google Gemini lists models stripping models/ prefix and paginates with pag
       json(res, 200, { models: [{ name: "models/gemini-2.0-flash" }], nextPageToken: "" });
     } else {
       json(res, 200, {
-        models: [{ name: "models/gemini-2.5-pro" }, { name: "models/gemini-2.5-pro" }],
+        models: [
+          { name: "models/gemini-2.5-pro" },
+          { name: "models/gemini-2.5-pro", inputTokenLimit: 1048576, outputTokenLimit: 65536, thinking: true },
+        ],
         nextPageToken: "next-token",
       });
     }
@@ -101,7 +191,10 @@ test("Google Gemini lists models stripping models/ prefix and paginates with pag
     });
     assert.equal(result.ok, true);
     if (!result.ok) return;
-    assert.deepEqual(result.value, ["gemini-2.5-pro", "gemini-2.0-flash"]);
+    assert.deepEqual(result.value, [
+      { id: "gemini-2.5-pro", discovered: { contextWindow: 1048576, maxOutput: 65536, reasoning: true } },
+      { id: "gemini-2.0-flash" },
+    ]);
     assert.equal(server.requests.length, 2);
     assert.equal(server.requests[0].headers["x-goog-api-key"], "AIza-test-0003");
     assert.equal(server.requests[0].headers["x-custom"], "yes");
@@ -310,7 +403,7 @@ test("same-origin redirect on model list keeps credentials on same origin", asyn
       credentials: { apiKey: "sk-ok-1234", headers: {} },
     });
     assert.equal(r.ok, true);
-    if (r.ok) assert.deepEqual(r.value, ["redirected-model"]);
+    if (r.ok) assert.deepEqual(r.value, [{ id: "redirected-model" }]);
     assert.equal(server.requests.length, 2);
     assert.equal(server.requests[1].url, "/alt/models");
     assert.equal(server.requests[1].headers.authorization, "Bearer sk-ok-1234");

@@ -1,5 +1,5 @@
 import { secureFetchText, type FetchLike } from "./http.ts";
-import type { ErrorKind, ProtocolId } from "./types.ts";
+import type { EffectiveModelParams, ErrorKind, ProtocolId, RemoteModel } from "./types.ts";
 import { chatEndpoint, modelsEndpoint, queryParamKeyForPagination } from "./url.ts";
 import {
   GateError,
@@ -8,7 +8,6 @@ import {
   isValidHeaderName,
   isValidHeaderValue,
   safeText,
-  uniqueStrings,
 } from "./util.ts";
 
 export interface ProtocolCredentials {
@@ -134,8 +133,89 @@ function normalizeModelId(raw: unknown): string | undefined {
   return id;
 }
 
+function tokenLimit(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function cost(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+// OpenRouter quotes decimal USD per token; Gate stores USD per million tokens.
+function perMillion(value: unknown): number | undefined {
+  if (typeof value === "string" && /^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value)) {
+    value = Number(value);
+  }
+  const price = cost(value);
+  if (price === undefined) return undefined;
+  const [digits, exponent = "0"] = String(price).split("e");
+  return cost(Number(`${digits}e${Number(exponent) + 6}`));
+}
+
+function capability(value: unknown): boolean | undefined {
+  if (isPlainObject(value)) value = value.supported;
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function imageInput(modalities: unknown): boolean | undefined {
+  if (!Array.isArray(modalities) || !modalities.length) return undefined;
+  if (modalities.includes("image")) return true;
+  if (modalities.every((m) => m === "text" || m === "audio" || m === "file" || m === "video")) return false;
+  return undefined;
+}
+
+// Repeated IDs may supply complementary fields. Keep the first valid value of each.
+function discover<K extends keyof EffectiveModelParams>(
+  model: RemoteModel,
+  key: K,
+  value: EffectiveModelParams[K] | undefined,
+): void {
+  if (value === undefined) return;
+  model.discovered ??= {};
+  model.discovered[key] ??= value;
+}
+
+function collectParams(model: RemoteModel, item: Record<string, unknown>, protocol: ProtocolId): void {
+  const google = protocol === "google-generative-ai";
+  const anthropic = protocol === "anthropic-messages";
+  const capabilities = anthropic && isPlainObject(item.capabilities) ? item.capabilities : undefined;
+  const top = isPlainObject(item.top_provider) ? item.top_provider : undefined;
+  const architecture = isPlainObject(item.architecture) ? item.architecture : undefined;
+  const pricing = isPlainObject(item.pricing) &&
+    (item.pricing.currency === undefined || item.pricing.currency === "USD") &&
+    (item.pricing.unit === undefined || item.pricing.unit === "token") ? item.pricing : undefined;
+  const parameters = item.supported_parameters;
+
+  const contextWindow =
+    tokenLimit(google ? item.inputTokenLimit : item.max_input_tokens) ??
+    tokenLimit(item.contextWindow) ?? tokenLimit(item.context_window) ??
+    tokenLimit(item.context_length) ?? tokenLimit(top?.context_length);
+  const maxOutput =
+    tokenLimit(google ? item.outputTokenLimit : anthropic ? item.max_tokens : undefined) ??
+    tokenLimit(item.maxOutput) ?? tokenLimit(item.max_output_tokens) ??
+    tokenLimit(item.max_completion_tokens) ?? tokenLimit(top?.max_completion_tokens);
+  const images =
+    capability(capabilities?.image_input) ??
+    (typeof item.images === "boolean" ? item.images : undefined) ??
+    imageInput(architecture?.input_modalities) ?? imageInput(item.input_modalities);
+  const reasoning =
+    capability(capabilities?.thinking) ??
+    (google && typeof item.thinking === "boolean" ? item.thinking : undefined) ??
+    (typeof item.reasoning === "boolean" ? item.reasoning : undefined) ??
+    (Array.isArray(parameters) && (parameters.includes("reasoning") || parameters.includes("reasoning_effort"))
+      ? true : undefined);
+  const inputCost = cost(item.inputCost) ?? perMillion(pricing?.prompt);
+  const outputCost = cost(item.outputCost) ?? perMillion(pricing?.completion);
+
+  discover(model, "contextWindow", contextWindow);
+  discover(model, "maxOutput", maxOutput);
+  discover(model, "images", images);
+  discover(model, "reasoning", reasoning);
+  discover(model, "inputCost", inputCost);
+  discover(model, "outputCost", outputCost);
+}
+
 interface PageParseResult {
-  ids: string[];
   nextToken?: string;
   nextUrl?: string;
   hasMore?: boolean;
@@ -164,10 +244,13 @@ function extractItems(payload: unknown, protocol: ProtocolId): { ok: true; items
   return { ok: false };
 }
 
-function parsePagePayload(payload: unknown, protocol: ProtocolId): PageParseResult | undefined {
+function parsePagePayload(
+  payload: unknown,
+  protocol: ProtocolId,
+  models: Map<string, RemoteModel>,
+): PageParseResult | undefined {
   const extracted = extractItems(payload, protocol);
   if (!extracted.ok) return undefined;
-  const ids: string[] = [];
   for (const item of extracted.items) {
     let rawId: unknown;
     if (typeof item === "string") {
@@ -191,11 +274,16 @@ function parsePagePayload(payload: unknown, protocol: ProtocolId): PageParseResu
     }
     const id = normalizeModelId(rawId);
     if (!id) return undefined;
-    ids.push(id);
+    let model = models.get(id);
+    if (!model) {
+      model = { id };
+      models.set(id, model);
+    }
+    if (isPlainObject(item)) collectParams(model, item, protocol);
   }
 
   const obj = isPlainObject(payload) ? payload : {};
-  const result: PageParseResult = { ids, rawCount: extracted.items.length };
+  const result: PageParseResult = { rawCount: extracted.items.length };
 
   const nextUrlCandidate =
     pickString(obj.next) ?? pickString(obj.next_url) ?? pickString(obj.nextUrl) ?? pickString(obj.links?.next);
@@ -254,7 +342,7 @@ function appendQuery(url: string, key: string, value: string): string {
   return parsed.toString();
 }
 
-export async function listModels(options: ListModelsOptions): Promise<ProtocolResult<string[]>> {
+export async function listModels(options: ListModelsOptions): Promise<ProtocolResult<RemoteModel[]>> {
   const { baseUrl, protocol, credentials } = options;
   const endpoint = modelsEndpoint(baseUrl, protocol);
   let currentUrl: string;
@@ -274,7 +362,7 @@ export async function listModels(options: ListModelsOptions): Promise<ProtocolRe
     return { ok: false, ...mapped };
   }
 
-  const allIds: string[] = [];
+  const models = new Map<string, RemoteModel>();
   const seenTokens = new Set<string>();
   let previousToken: string | undefined;
   const maxPages = 200;
@@ -344,7 +432,7 @@ export async function listModels(options: ListModelsOptions): Promise<ProtocolRe
       return { ok: false, kind: "http", message: "服务端在模型列表响应中返回了错误对象" };
     }
 
-    const parsed = parsePagePayload(payload, protocol);
+    const parsed = parsePagePayload(payload, protocol, models);
     if (!parsed) {
       if (page === 1) {
         return { ok: false, kind: "parse", message: "模型列表响应格式无法识别或条目无效" };
@@ -363,8 +451,6 @@ export async function listModels(options: ListModelsOptions): Promise<ProtocolRe
         message: `模型列表分页不完整：第 ${page} 页为空但声明还有下一页，已保留原模型列表`,
       };
     }
-
-    allIds.push(...parsed.ids);
 
     const linkNext = parseNextLinkHeader(response.headers.get("link"));
     const nextUrlCandidate = linkNext ?? parsed.nextUrl;
@@ -429,14 +515,13 @@ export async function listModels(options: ListModelsOptions): Promise<ProtocolRe
     break;
   }
 
-  const unique = uniqueStrings(allIds);
-  if (unique.length === 0) {
+  if (models.size === 0) {
     return { ok: false, kind: "empty", message: "服务端返回了空模型列表" };
   }
-  if (unique.length > 20000) {
+  if (models.size > 20000) {
     return { ok: false, kind: "parse", message: "模型列表条目数量异常，已拒绝导入" };
   }
-  return { ok: true, value: unique };
+  return { ok: true, value: Array.from(models.values()) };
 }
 
 export async function testModelChat(options: TestChatOptions): Promise<ProtocolResult> {

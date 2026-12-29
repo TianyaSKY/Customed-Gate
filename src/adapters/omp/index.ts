@@ -1,7 +1,8 @@
 import os from "node:os";
 import path from "node:path";
 import { GateApp, type GateAppResult, type GateInitialAction } from "../../core/app.ts";
-import { resolveModelParams } from "../../core/knownModels.ts";
+import { getBundledModels, getBundledProviders } from "@oh-my-pi/pi-ai";
+import { createModelLookup } from "../../core/catalog.ts";
 import { GateService, type HostRuntime, type SecretBackend } from "../../core/service.ts";
 import { GateStore } from "../../core/store.ts";
 import {
@@ -127,7 +128,7 @@ export default async function ompExtension(pi: any): Promise<void> {
     return provider.models
       .filter((model) => model.enabled)
       .map((model) => {
-        const effective = resolveModelParams(model.id, model.params);
+        const effective = service.effectiveParams(model);
         return {
           id: model.id,
           name: `${provider.name} · ${model.id}`,
@@ -147,6 +148,9 @@ export default async function ompExtension(pi: any): Promise<void> {
   };
 
   const runtime: HostRuntime = {
+    lookupModel: createModelLookup(function* () {
+      for (const provider of getBundledProviders()) yield* getBundledModels(provider);
+    }),
     getCurrentModel(): CurrentModelRef | undefined {
       if (!latestCtx) return undefined;
       const model = latestCtx.model;
@@ -581,7 +585,7 @@ async function runOmpLoginFlow(callbacks: any, service: GateService): Promise<st
   }
 
   onProgress("正在保存配置…");
-  const result = await service.commitAdd(prepared, { remoteIds: fetched.value });
+  const result = await service.commitAdd(prepared, { remoteModels: fetched.value });
   if (!result.ok) throw new Error(result.error);
   onProgress(`已添加服务商「${name}」 · 获取 ${result.provider.models.length} 个模型（未切换当前会话模型）`);
   return "configured";

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { ProviderDraft } from "../src/core/service.ts";
+import { createModelLookup } from "../src/core/catalog.ts";
 import { resolveModelParams } from "../src/core/knownModels.ts";
 import { json, makeServiceEnv, createProviderViaService, startMockServer } from "./helpers.ts";
 
@@ -67,11 +68,11 @@ test("add: validates, fetches list without chat, persists state and secrets sepa
     const fetched = await env.service.fetchModels(prep.prepared);
     assert.equal(fetched.ok, true);
     if (!fetched.ok) return;
-    assert.deepEqual(fetched.value, ["gpt-4o", "custom-one"]);
+    assert.deepEqual(fetched.value, [{ id: "gpt-4o" }, { id: "custom-one" }]);
     assert.equal(state.chatRequests.length, 0);
     assert.equal(server.requests[0].headers["x-client"], "hdr-sensitive-value");
 
-    const committed = await env.service.commitAdd(prep.prepared, { remoteIds: fetched.value });
+    const committed = await env.service.commitAdd(prep.prepared, { remoteModels: fetched.value });
     assert.equal(committed.ok, true);
     if (!committed.ok) return;
     const provider = committed.provider;
@@ -187,6 +188,68 @@ test("add failure paths: auth rejection, transient failure and 404 manual fallba
   }
 });
 
+test("model metadata updates independently of IDs, host defaults and manual overrides", async () => {
+  let limit = 65536;
+  let fail = false;
+  const server = await startMockServer((_req, res) => {
+    json(res, fail ? 500 : 200, {
+      data: [{ id: "relay-chat", context_length: limit, images: false, pricing: { prompt: "0.00000015" } }],
+    });
+  });
+  try {
+    const env = await makeServiceEnv();
+    env.runtime.lookupModel = createModelLookup(() => [
+      { id: "relay-chat", provider: "native", contextWindow: 128000, maxTokens: 8192,
+        input: ["text", "image"], reasoning: true, cost: { input: 1, output: 3 } },
+    ]);
+    const { providerId } = await createProviderViaService(env, server.baseUrl);
+    const current = () => env.service.getProvider(providerId)!.models[0];
+    const effective = env.service.effectiveParams(current());
+    assert.deepEqual(effective, {
+      contextWindow: 65536, maxOutput: 8192, images: false, reasoning: true, inputCost: 0.15, outputCost: 3,
+    });
+    const save = await env.service.saveManualModel(providerId, {
+      ...effective, id: "relay-chat", editing: true, reasoning: false, outputCost: undefined,
+    });
+    assert.equal(save.ok, true);
+    assert.deepEqual(current().params, { reasoning: false, outputCost: null });
+    limit = 4096;
+    const update = await env.service.updateProviderModels(providerId);
+    assert.equal(update.status, "updated");
+    const reloaded = (await env.store.load()).providers[0].models[0];
+    assert.deepEqual(env.service.effectiveParams(reloaded), {
+      contextWindow: 4096, maxOutput: 4096, images: false, reasoning: false, inputCost: 0.15, outputCost: undefined,
+    });
+    assert.equal((await env.service.updateProviderModels(providerId)).status, "unchanged");
+    fail = true;
+    limit = 2048;
+    assert.equal((await env.service.updateProviderModels(providerId)).status, "failed");
+    assert.deepEqual(current(), reloaded);
+  } finally {
+    await server.close();
+  }
+});
+
+test("catalog uses exact chat IDs, prefers publishers and discards disputed fields", async () => {
+  const env = await makeServiceEnv();
+  env.runtime.lookupModel = createModelLookup(() => [
+    { id: "gemini-test", provider: "relay", contextWindow: 100000, reasoning: false },
+    { id: "gemini-test", provider: "google", contextWindow: 1048576, reasoning: true },
+    { id: "vendor/chat:free", provider: "a", contextWindow: 64000, maxTokens: 8192, reasoning: false },
+    { id: "vendor/chat:free", provider: "b", contextWindow: 64000, maxTokens: 16384, reasoning: true },
+    { id: "vendor/chat:free", provider: "c", kind: "embedding", contextWindow: 1024 },
+  ]);
+  const gemini = env.service.effectiveParams({ id: "gemini-test" });
+  assert.equal(gemini.contextWindow, 1048576);
+  assert.equal(gemini.reasoning, true);
+  const qualified = env.service.effectiveParams({ id: "Vendor/Chat:free" });
+  assert.equal(qualified.contextWindow, 64000);
+  assert.equal(qualified.maxOutput, 4096);
+  assert.equal(qualified.reasoning, false);
+  assert.equal(env.service.effectiveParams({ id: "vendor/chat" }).contextWindow, 32768);
+  assert.equal(env.service.effectiveParams({ id: "chat:free" }).contextWindow, 32768);
+});
+
 test("edit rename-only preserves credentials and models without network request", async () => {
   const { server, state } = await startModelsServer(["gpt-4o", "o4-mini"]);
   try {
@@ -271,7 +334,7 @@ test("edit URL change requires confirmation metadata and uses preserved credenti
     assert.equal(newSrv.server.requests[0].headers.authorization, "Bearer sk-test-1234567890");
     assert.equal(newSrv.server.requests[0].headers["x-client"], "old-header-secret");
     assert.equal(oldSrv.server.requests.length, 1);
-    const committed = await env.service.commitEdit(prep.prepared, { remoteIds: fetched.ok ? fetched.value : [] });
+    const committed = await env.service.commitEdit(prep.prepared, { remoteModels: fetched.ok ? fetched.value : [] });
     assert.equal(committed.ok, true);
     const provider = env.service.getProvider(providerId)!;
     assert.equal(provider.baseUrl, `${newSrv.server.baseUrl}/v2`);

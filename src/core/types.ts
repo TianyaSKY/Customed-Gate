@@ -50,8 +50,13 @@ export interface ModelParamsOverride {
   outputCost?: number | null;
 }
 
-export interface ModelRecord {
+export interface RemoteModel {
   id: string;
+  /** Validated fields from this provider's last complete model list, never user overrides. */
+  discovered?: Partial<EffectiveModelParams>;
+}
+
+export interface ModelRecord extends RemoteModel {
   enabled: boolean;
   manual: boolean;
   params: ModelParamsOverride;

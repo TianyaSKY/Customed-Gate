@@ -12,8 +12,9 @@ import {
   type ModelParamsOverride,
   type ModelRecord,
   type ProviderRecord,
+  type RemoteModel,
 } from "./types.ts";
-import { GateError, isPlainObject, shortId } from "./util.ts";
+import { GateError, shortId } from "./util.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -37,15 +38,34 @@ function sanitizeParams(raw: unknown): ModelParamsOverride {
   return params;
 }
 
+function sanitizeDiscovered(raw: unknown): RemoteModel["discovered"] {
+  if (!isRecord(raw)) return undefined;
+  const params: NonNullable<RemoteModel["discovered"]> = {};
+  for (const key of ["contextWindow", "maxOutput"] as const) {
+    const value = raw[key];
+    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) params[key] = value;
+  }
+  if (typeof raw.images === "boolean") params.images = raw.images;
+  if (typeof raw.reasoning === "boolean") params.reasoning = raw.reasoning;
+  for (const key of ["inputCost", "outputCost"] as const) {
+    const value = raw[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) params[key] = value;
+  }
+  return Object.keys(params).length ? params : undefined;
+}
+
 function sanitizeModel(raw: unknown): ModelRecord | undefined {
   if (!isRecord(raw)) return undefined;
   if (typeof raw.id !== "string" || !raw.id.trim()) return undefined;
-  return {
+  const model: ModelRecord = {
     id: raw.id,
     enabled: raw.enabled !== false,
     manual: raw.manual === true,
     params: sanitizeParams(raw.params),
   };
+  const discovered = sanitizeDiscovered(raw.discovered);
+  if (discovered) model.discovered = discovered;
+  return model;
 }
 
 function sanitizeHeaders(raw: unknown): HeaderEntry[] | undefined {
@@ -146,7 +166,7 @@ export class GateStore {
 
   async save(state: GateState): Promise<void> {
     const payload: GateState = { ...state, version: STATE_VERSION, host: this.host };
-    const json = JSON.stringify(payload, null, 2) + "\n";
+    const json = JSON.stringify(payload, (key, value) => key === "discovered" ? sanitizeDiscovered(value) : value, 2) + "\n";
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     try {
       await chmod(this.dir, 0o700);

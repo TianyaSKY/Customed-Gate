@@ -1,8 +1,6 @@
 import { appendText, backspaceText, parseKey, type KeyEvent } from "./input.ts";
 import {
-  defaultParamsFor,
   formatNumber,
-  resolveModelParams,
   validateModelParamInput,
 } from "./knownModels.ts";
 import {
@@ -18,7 +16,6 @@ import { GateService, nextHeaderSlot, type PreparedDraft, type ProviderDraft } f
 import {
   PROTOCOLS,
   protocolLabel,
-  type EffectiveModelParams,
   type ErrorKind,
   type HeaderEntry,
   type ModelRecord,
@@ -1330,7 +1327,7 @@ export class GateApp {
     if (this.closed) return;
     if (fetched.ok) {
       const res = await this.withBusy(`正在保存服务商「${name}」`, () =>
-        this.service.commitAdd(prep, { remoteIds: fetched.value }),
+        this.service.commitAdd(prep, { remoteModels: fetched.value }),
       );
       if (this.closed) return;
       if (!res.ok) {
@@ -1540,7 +1537,7 @@ export class GateApp {
     if (this.closed) return;
     if (fetched.ok) {
       const res = await this.withBusy(`正在保存服务商修改 · ${name}`, () =>
-        this.service.commitEdit(prep, { remoteIds: fetched.value }),
+        this.service.commitEdit(prep, { remoteModels: fetched.value }),
       );
       if (this.closed) return;
       if (!res.ok) {
@@ -1555,7 +1552,7 @@ export class GateApp {
       const summary =
         added.length > 0 || removed.length > 0
           ? `新增 ${added.length} 个、移除 ${removed.length} 个模型`
-          : "模型列表无变化";
+          : res.metadataChanged ? "已更新模型参数" : "模型列表无变化";
       let message = `已保存修改「${name}」 · ${summary}`;
       let tone: FlashTone = "success";
       if (res.currentModelRemoved) {
@@ -1976,30 +1973,16 @@ export class GateApp {
   }
 
   openModelForm(provider: ProviderRecord, model: ModelRecord | undefined, returnView: ModelsView): void {
-    let fields: ModelFormFields;
-    if (model) {
-      const effective = resolveModelParams(model.id, model.params);
-      fields = {
-        id: model.id,
-        context: String(effective.contextWindow),
-        output: String(effective.maxOutput),
-        inputCost: effective.inputCost === undefined ? "" : formatNumber(effective.inputCost),
-        outputCost: effective.outputCost === undefined ? "" : formatNumber(effective.outputCost),
-        images: effective.images,
-        reasoning: effective.reasoning,
-      };
-    } else {
-      const base = defaultParamsFor("");
-      fields = {
-        id: "",
-        context: String(base.contextWindow),
-        output: String(base.maxOutput),
-        inputCost: "",
-        outputCost: "",
-        images: base.images,
-        reasoning: base.reasoning,
-      };
-    }
+    const effective = this.service.effectiveParams(model ?? { id: "" });
+    const fields: ModelFormFields = {
+      id: model?.id ?? "",
+      context: String(effective.contextWindow),
+      output: String(effective.maxOutput),
+      inputCost: effective.inputCost === undefined ? "" : formatNumber(effective.inputCost),
+      outputCost: effective.outputCost === undefined ? "" : formatNumber(effective.outputCost),
+      images: effective.images,
+      reasoning: effective.reasoning,
+    };
     this.view = {
       kind: "modelForm",
       providerId: provider.id,
@@ -2039,7 +2022,9 @@ export class GateApp {
 
   updateModelAutoFill(view: ModelFormView): void {
     if (view.editing) return;
-    const base = defaultParamsFor(view.fields.id.trim());
+    const id = view.fields.id.trim();
+    const existing = this.service.getProvider(view.providerId)?.models.find((model) => model.id === id);
+    const base = this.service.effectiveParams(existing ?? { id });
     if (!view.touched.context) view.fields.context = String(base.contextWindow);
     if (!view.touched.output) view.fields.output = String(base.maxOutput);
     if (!view.touched.inputCost) {
@@ -3531,6 +3516,7 @@ export class GateApp {
       });
     };
     if (result.status === "updated") {
+      if (!result.added.length && !result.removed.length) lines.push(`${indent}已更新模型参数`);
       wrapIdList("新增", result.added, COLORS.accent);
       wrapIdList("移除", result.removed, COLORS.red);
     } else if (result.status === "unchanged") {
