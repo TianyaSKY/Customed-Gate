@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Customed Gate · omp 交互原型</title>
+<style>
+:root{--bg:#15191f;--panel:#1d222b;--line:#343c48;--fg:#ecf1f6;--muted:#a2afc0;--accent:#72e1bf;--violet:#b7acff;--red:#ff9697;--mono:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;--sans:system-ui,'PingFang SC','Microsoft YaHei',sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(#ced6d5 0.75px,transparent 1px) 0 0/18px 18px,#eff3f2;color:#172b2a;font:15px/1.5 var(--sans);min-height:100vh;display:grid;place-items:center;padding:32px 5vw}
+main{width:min(970px,90vw);min-width:0}
+button,select,input{font:inherit;color:inherit}
+button{padding:0;border:none;background:none;cursor:pointer;display:flex;align-items:center;gap:10px;min-height:42px;text-align:left;border-radius:6px}
+button:active{opacity:.8}button:focus-visible,summary:focus-visible,input:focus,select:focus{outline:2px solid var(--accent);outline-offset:2px}
+svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+header,.bar,nav,footer,.row,.actions,.hint{display:flex;align-items:center;gap:12px}
+header{margin:0 2px 20px}.logo{width:36px;height:36px;stroke:none;fill:#14785e}
+h1,h2,h3,p{margin:0}h1{font:700 24px/1.2 var(--mono);letter-spacing:-1.1px}header span{border-left:1px solid #b3bfbc;padding-left:14px;color:#536764;font-size:14px}
+#reset{margin-left:auto;color:#405652;font-size:14px;padding:0 8px}#reset:hover{background:#dce6e2}#reset:focus-visible{outline-color:#15785f}
+.terminal,dialog{background:var(--bg);color:var(--fg);border:1px solid #353d47;color-scheme:dark;overflow:hidden;box-shadow:0 24px 55px -24px #0a1d2766,0 4px 14px #10233417;border-radius:14px}
+.bar{height:47px;padding:0 20px;background:#242932;position:relative;color:var(--muted);font:13px var(--mono)}
+.lights{display:flex;gap:8px}.lights i{width:11px;height:11px;background:#fa8179;border-radius:50%}.lights i+i{background:#edbf61}.lights i+i+i{background:#71c798}
+.bar strong{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;font-weight:500;color:#d1d9e4}.bar span{margin-left:auto;font:12px var(--sans);letter-spacing:1px}
+nav{gap:28px;padding:0 28px;border-bottom:1px solid var(--line)}nav button{font-size:14px;min-height:58px;border-radius:0;border-bottom:2px solid transparent;color:var(--muted)}nav code{font:600 16px var(--mono)}nav button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}nav button:hover{color:white}
+#stage{display:grid;grid-template-columns:38% minmax(0,1fr);min-height:455px}
+aside,article{padding:24px 20px;min-width:0}aside{border-right:1px solid var(--line);display:flex;flex-direction:column;gap:16px}article{padding:26px 32px}
+.caption{color:var(--muted);font-size:13px;font-weight:500;letter-spacing:1px;padding:0 8px}.count{font:14px var(--mono);color:var(--muted);margin-left:auto}
+.provider{width:100%;padding:13px 14px 13px 10px;margin-bottom:5px;gap:10px;border-left:3px solid transparent}.provider:before{content:'›';color:transparent;font:24px var(--mono)}.provider>span{flex:1;min-width:0}.provider b,h2,.modelName{overflow-wrap:anywhere}.provider b{font-size:16px;font-weight:550}.provider small{display:block;font:13px/1.5 var(--mono);color:var(--muted);margin-top:4px}.provider[aria-pressed=true]{background:#1c3735;border-color:var(--accent);color:var(--accent)}.provider[aria-pressed=true]:before{color:var(--accent)}.provider[aria-pressed=true] small{color:#acd4c8}
+.active{font:12px var(--sans);color:var(--accent);white-space:nowrap;margin-left:auto;display:flex;align-items:center;gap:6px}.active:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.tools{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}.cmd{width:100%;padding:8px 10px;min-height:44px}.cmd svg{color:var(--muted)}.cmd:hover,.provider:hover,.quiet:hover,.cmd:focus-visible{background:#29313c}.cmd:hover svg,.primaryText,.primaryText svg{color:var(--accent)}.danger,.danger svg{color:var(--red)}.danger:hover{background:#3d282f}.danger:hover svg{color:inherit}
+kbd{display:inline-flex;justify-content:center;align-items:center;min-width:24px;padding:2px 6px;border:1px solid #424c59;background:#272e38;color:#c0cbdb;font:12px/1.35 var(--mono);border-radius:4px}.cmd kbd{margin-left:auto}
+h2{font-size:20px;line-height:1.45;letter-spacing:.3px}h3{font-size:16px}.back{color:var(--muted);font-size:14px;min-height:34px;margin-bottom:10px}.back:hover{color:white}
+dl{display:grid;grid-template-columns:5.6em minmax(0,1fr);margin:17px 0 20px;row-gap:11px;font-size:14px;align-items:center}dt,.muted{color:var(--muted)}dd{margin:0;font:14px/1.5 var(--mono);overflow-wrap:anywhere}.protocol{color:var(--violet)}.meter{display:inline-flex;gap:3px;margin-left:10px;vertical-align:middle}.meter i{width:7px;height:12px;background:#394652;border-radius:1px}.meter .on{background:var(--accent)}
+.menu{padding-top:12px;border-top:1px solid var(--line)}.menu .cmd{padding-left:3px;gap:13px}.menu .cmd:hover{padding-left:8px}
+footer{padding:14px 26px;gap:22px;background:#1b2028;border-top:1px solid var(--line);color:var(--muted);font-size:13px;flex-wrap:wrap}footer span{display:flex;align-items:center;gap:7px}footer .profile{margin-left:auto;font:13px var(--mono)}
+.hint{justify-content:center;margin:20px 0 0;color:#506461;font-size:13px;text-align:center}.hint svg{width:16px}
+#stage.full{display:block}.full article{max-width:710px;margin:auto}.login{max-width:510px!important;padding-top:50px}.login p{margin:10px 0 24px}.login .cmd{background:#1c3735;padding:16px;border-left:3px solid var(--accent)}
+form{display:grid;gap:17px;margin-top:20px}label{display:grid;gap:6px;color:#bdc9d8;font-size:14px;min-width:0}.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}input,select{background:#10151a;border:1px solid #485569;border-radius:5px;padding:10px 12px;min-width:0;width:100%;font:14px/1.5 var(--mono);color:var(--fg)}input::placeholder{color:#8996a9}summary{cursor:pointer;color:var(--muted);padding:5px 0}details[open] summary{margin-bottom:10px}.actions{justify-content:flex-end;flex-wrap:wrap;margin-top:6px}.solid,.quiet{padding:0 16px;justify-content:center;font-size:14px}.solid{background:var(--accent);color:#102822;font-weight:650}.solid:hover{background:#9bf4d6}.solid.remove{background:var(--red);color:#38171a}.quiet{border:1px solid #465163}.error{color:var(--red);margin-top:10px}.error:empty{display:none}
+#notice:not(:empty){padding:14px 24px;background:#1b3833;color:#b2e7d8;font-size:14px;overflow-wrap:anywhere}.row.wrap{flex-wrap:wrap;margin:16px 0}.row.wrap button{min-height:36px;padding:0 10px}.row.wrap input{flex:1;min-width:130px}.model{display:flex;align-items:center;gap:12px;border-top:1px solid var(--line);padding:4px 0}.model label,.inline{display:flex;align-items:center;gap:10px;min-height:44px;flex:1;cursor:pointer}.model label{color:var(--fg);font:14px var(--mono)}input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);margin:0;flex:none}.model button{padding:0 6px;font-size:13px;color:var(--muted);white-space:nowrap}.model button:hover{color:var(--accent)}.tag{color:var(--violet);font:12px var(--sans);white-space:nowrap}.empty{padding:22px 10px;color:var(--muted)}
+dialog{width:min(445px,92vw);padding:26px;overflow:auto}dialog::backdrop{background:#060c15a8}dialog p{margin:14px 0 24px;white-space:pre-line;overflow-wrap:anywhere;color:#c6d1e0;line-height:1.8}
+@media(max-width:780px){body{padding:20px 3vw}main{width:94vw}article,aside{padding:20px 16px}.provider{padding:12px 8px;gap:5px}.provider .row{flex-wrap:wrap;gap:5px}.active{margin-left:0}.provider small{font-size:12px}footer{gap:12px;padding:12px 16px}.profile{display:none}}
+@media(max-width:640px){body{display:block}header span{display:none}h1{font-size:19px}.logo{width:29px}header{gap:8px;margin-bottom:12px}#reset{font-size:13px;padding:0 2px}.bar{padding:0 14px}nav{padding:0 14px;justify-content:space-around;gap:8px}nav button{font-size:13px;gap:6px}nav code{font-size:14px}#stage{display:block;min-height:0}aside{border:0;border-bottom:1px solid var(--line);gap:10px}article{padding:20px 16px}.provider{padding:9px 8px;margin:0}.provider small{margin-top:0}.provider b{font-size:15px}.active{margin-left:auto}.tools{display:flex;gap:6px;flex-wrap:wrap}.tools .cmd{width:auto;flex:1;white-space:nowrap;font-size:14px;padding:0 5px}.tools kbd{display:none}.pair{grid-template-columns:1fr}.meter{display:none}footer{gap:10px;font-size:12px}footer span{gap:4px}.login{padding:30px 18px}dd{font-size:13px}dl{grid-template-columns:5em minmax(0,1fr)}.row.wrap{gap:8px}.row.wrap input{flex-basis:100%}.cmd,.model button,.quiet,.solid{min-height:44px}.hint{margin:14px 8px}.hint svg{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header><svg class="logo" viewBox="0 0 36 36" aria-hidden="true"><path d="M2 32V14L18 4l16 10v18h-5V17L18 10 7 17v15zM11 32V19l7-4.5 7 4.5v13h-5V22l-2-1.3-2 1.3v10z"/></svg><h1>Customed Gate</h1><span>omp 插件交互原型</span><button id="reset" data-action="reset">重置演示</button></header>
+<section class="terminal" aria-label="omp 终端原型">
+<div class="bar"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 6 6-6 6m9 1h7"/></svg>omp</strong><span>离线演示</span></div>
+<nav aria-label="命令入口"><button data-action="home"><code>/gate</code> 服务商管理</button><button data-action="login"><code>/login</code> 登录</button></nav>
+<div id="notice" role="status"></div><div id="stage"></div><footer></footer>
+</section>
+<p class="hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v7q0 6 8 10 8-4 8-10V5zM8 12l3 3 5-6"/></svg>仅使用示例数据，不发送网络请求。请勿输入真实密钥。</p>
+</main>
+<dialog aria-labelledby="dialogTitle"><h2 id="dialogTitle"></h2><p></p><div class="actions"><button class="quiet" id="cancel" autofocus>取消</button><button class="solid" id="confirm"></button></div></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const stage=$('#stage'),modal=$('dialog'),notice=$('#notice');
+const paths={reset:'M3 11a9 9 0 1 1 2 7M3 4v7h7',add:'M12 4v16M4 12h16',update:'M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6',models:'m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5',edit:'m15 5 4 4M4 16 17 3q1-1 2 0l2 2q1 1 0 2L8 20l-5 1z',test:'M2 12h5l3-8 4 16 3-8h5',delete:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',back:'M20 12H4m7-7-7 7 7 7',gate:'M3 21V9l9-6 9 6v12M8 21v-9l4-3 4 3v9'};
+const icon=name=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+$('#reset').insertAdjacentHTML('afterbegin',icon('reset'));
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const protocols=['OpenAI Responses','OpenAI Chat Completions','Anthropic Messages','Google Gemini'];
+const examples=[['gpt-5','gpt-5-mini','gpt-4.1','o3','o4-mini','gpt-4o','gpt-4o-mini','gpt-4.1-mini'],['gpt-4.1','gpt-4o','gpt-4o-mini'],['claude-sonnet-4','claude-opus-4','claude-3-5-haiku','claude-3-7-sonnet'],['gemini-2.5-pro','gemini-2.5-flash','gemini-2.0-flash']];
+const model=(id,enabled=true)=>({id,enabled,manual:false,context:32768,output:4096});
+function provider(name,host,api,suffix,enabled){return {name,url:`https://${host}.example.com/v1`,api,suffix,models:examples[api].map((id,i)=>model(id,i<enabled))}}
+let providers,current,selected,view,loginMode,editingModel,query;
+function reset(){providers=[provider('北辰中转站','beichen',0,'a8f2',6),provider('云帆代理','yunfan',2,'d917',4),provider('Gemini 备用','gemini',3,'6b3c',2)];current=selected=providers[0];openView('home')}
+const count=p=>p.models.filter(m=>m.enabled).length;
+const command=(id,title,key,style='',symbol=id)=>`<button class="cmd ${style}" data-action="${id}">${icon(symbol)}${title}<kbd>${key}</kbd></button>`;
+const back=title=>`<button class="back" data-action="back">${icon('back')}${title}</button>`;
+function dashboard(){
+ const p=selected,n=count(p),total=p.models.length;
+ return `<aside><div class="caption row">服务商<span class="count">${providers.length}</span></div><div>${providers.map((item,i)=>`<button class="provider" data-action="select" data-index="${i}" aria-pressed="${p===item}"><span><span class="row"><b>${esc(item.name)}</b>${item===current?'<span class="active">使用中</span>':''}</span><small>${protocols[item.api]}</small></span></button>`).join('')}</div>
+ <div class="tools">${command('add','添加服务商','A','primaryText')}${command('all','更新全部模型','⇧ U','','update')}</div></aside>
+ <article><h2>${esc(p.name)}</h2><dl><dt>服务地址</dt><dd>${esc(p.url)}</dd><dt>API 协议</dt><dd class="protocol">${protocols[p.api]}</dd><dt>API Key</dt><dd>••••••••${esc(p.suffix)}</dd><dt>启用模型</dt><dd>${n} / ${total}<span class="meter" aria-hidden="true">${Array.from({length:12},(_,i)=>`<i class="${i<Math.round(n/total*12)?'on':''}"></i>`).join('')}</span></dd></dl>
+ <div class="menu">${command('models','管理模型','M')}${command('update','更新模型列表','U')}${command('edit','修改服务商','E')}${command('test','测试连接','T')}${command('delete','删除服务商','D','danger')}</div></article>`;
+}
+function login(){return `<article class="login">${back('服务商管理')}<h2>/login · 选择登录方式</h2><p class="muted">在 omp 的登录列表中选择插件入口。</p>${command('add','Customed Gate · 自定义服务商','Enter','primaryText','gate')}</article>`}
+const actions=label=>`<div class="error" role="alert"></div><div class="actions"><button type="button" class="quiet" data-action="back">取消</button><button class="solid" type="submit">${label}</button></div>`;
+function providerForm(){
+ const p=view==='edit'?selected:null;
+ return `<article>${back(loginMode?'登录方式':'服务商管理')}<h2>${p?'修改服务商':'添加服务商'}</h2><form autocomplete="off"><div class="pair"><label>服务商名称<input name="title" required maxlength="40" value="${esc(p?.name??'星河中转站')}"></label><label>API 协议<select name="api">${protocols.map((name,i)=>`<option value="${i}" ${p?.api===i?'selected':''}>${name}</option>`).join('')}</select></label></div>
+ <label>Base URL<input type="url" name="url" required value="${esc(p?.url??'https://xinghe.example.com/v1')}"></label>
+ <label>API Key · 仅限演示${p?'，留空保留原密钥':''}<input type="password" autocomplete="new-password" name="key" ${p?`placeholder="••••••••${esc(p.suffix)}"`:'required value="demo-key-f72a"'}></label>
+ <details><summary>高级设置 · 自定义请求头</summary><div class="pair"><label>名称<input name="header" placeholder="X-Client" value="${esc(p?.header??'')}"></label><label>值（遮蔽输入）<input type="password" name="value" autocomplete="new-password" placeholder="${p?.header?'已设置，留空保留':'仅输入示例值'}"></label></div></details>
+ <label class="inline"><input type="checkbox" name="manual" ${p?.manual?'checked':''}>此服务商不提供模型列表，手动添加模型</label>${actions(p?'验证并保存':'登录并添加')}</form></article>`;
+}
+function modelManager(){return `<article>${back('服务商管理')}<h2>${esc(selected.name)} · 管理模型</h2><div class="row wrap"><input id="search" type="search" placeholder="搜索模型 ID" aria-label="搜索模型 ID" value="${esc(query)}"><button class="quiet" data-action="enable">全部启用</button><button class="quiet" data-action="disable">全部禁用</button><button class="solid" data-action="newModel">添加模型</button></div><p class="muted" id="summary"></p><div id="models"></div></article>`}
+function renderModels(){
+ $('#summary').textContent=`已启用 ${count(selected)} / ${selected.models.length} · 勾选后立即生效`;
+ $('#models').innerHTML=selected.models.map((m,i)=>!m.id.toLowerCase().includes(query.toLowerCase())?'':`<div class="model"><label><input type="checkbox" data-model="${i}" ${m.enabled?'checked':''}><span class="modelName">${esc(m.id)}</span>${m.manual?'<span class="tag">手动</span>':''}</label><button data-action="params" data-index="${i}">参数 ›</button></div>`).join('')||'<p class="empty">没有匹配的模型，可手动添加。</p>';
+}
+function modelForm(){const m=editingModel??model('');return `<article>${back('管理模型')}<h2>${editingModel?'修改模型参数':'手动添加模型'}</h2><form><label>模型 ID<input name="id" required placeholder="例如 gpt-5" value="${esc(m.id)}" ${editingModel?'readonly':''}></label>
+ <div class="pair"><label>上下文窗口<input name="context" type="number" min="1" required value="${m.context}"></label><label>最大输出 Token<input name="output" type="number" min="1" required value="${m.output}"></label>
+ <label>输入价格（美元 / 百万 Token）<input name="inputCost" type="number" min="0" step="any" placeholder="未知" value="${m.inputCost??''}"></label><label>输出价格（美元 / 百万 Token）<input name="outputCost" type="number" min="0" step="any" placeholder="未知" value="${m.outputCost??''}"></label></div>
+ <div class="row"><label class="inline"><input name="images" type="checkbox" ${m.images?'checked':''}>图片输入</label><label class="inline"><input name="reasoning" type="checkbox" ${m.reasoning?'checked':''}>推理</label></div>${actions('保存模型')}</form></article>`}
+const screens={home:dashboard,login,add:providerForm,edit:providerForm,models:modelManager,model:modelForm};
+function openView(next,message=''){
+ if(next==='home')loginMode=false;
+ if(next==='login')loginMode=true;
+ if(next!=='model'&&view!=='model')query='';
+ view=next;notice.textContent=message;
+ $('nav [data-action=home]').setAttribute('aria-pressed',!loginMode);$('nav [data-action=login]').setAttribute('aria-pressed',loginMode);
+ stage.className=view==='home'?'':'full';stage.innerHTML=screens[view]();
+ if(view==='models')renderModels();
+ const hints=view==='home'?[['↑ ↓','选择服务商'],['Enter','进入操作'],['Esc','返回']]:view==='models'?[['Tab','切换'],['Space','启用 / 禁用'],['Esc','返回']]:[['Tab','切换'],['Enter','确认'],['Esc','返回']];
+ $('footer').innerHTML=hints.map(([k,v])=>`<span><kbd>${k}</kbd>${v}</span>`).join('')+'<span class="profile">omp · '+(loginMode?'/login':'/gate')+'</span>';
+ if(view==='login')$('.login .cmd').focus();
+ if(view==='add'||view==='edit'||view==='model')$('form input').focus();
+}
+function confirmAction(title,text,label,done,destructive=false){
+ $('#dialogTitle').textContent=title;$('dialog p').textContent=text;$('#confirm').textContent=label;$('#confirm').classList.toggle('remove',destructive);
+ $('#confirm').onclick=()=>{modal.close();done()};modal.showModal();
+}
+$('#cancel').onclick=()=>modal.close();
+function update(list){
+ const lines=list.map(p=>{
+  if(p.manual)return `${p.name}：无列表接口，保留手动模型`;
+  const ids=examples[p.api].slice(0,-1).concat(['gpt-5.1','gpt-4.1-mini','claude-sonnet-4-5','gemini-2.5-flash-lite'][p.api]);
+  const added=ids.filter(id=>!p.models.some(m=>m.id===id));const removed=p.models.filter(m=>!m.manual&&!ids.includes(m.id));
+  p.models=p.models.filter(m=>!removed.includes(m)).concat(added.map(id=>model(id)));
+  return `${p.name}：${[added.length?'新增 '+added.join('、'):'',removed.length?'移除 '+removed.map(m=>m.id).join('、'):''].filter(Boolean).join('，')||'无变化'}`;
+ });openView('home','模拟更新完成 · '+lines.join('；'));
+}
+document.addEventListener('focusin',e=>{
+ if(view!=='home'||modal.open)return;
+ const inMenu=e.target.closest('.menu');
+ $('footer span:first-child').innerHTML=`<kbd>↑ ↓</kbd>${inMenu?'选择操作':'选择服务商'}`;
+ $('footer span:nth-child(2)').innerHTML=`<kbd>Enter</kbd>${inMenu?'执行':'进入操作'}`;
+});
+function goBack(){if(view==='home')$('.provider[aria-pressed=true]').focus();else openView(view==='model'?'models':view==='add'&&loginMode?'login':'home')}
+function selectProvider(index){selected=providers[index];openView('home');$('.provider[aria-pressed=true]').focus({preventScroll:true})}
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('[data-action]');if(!btn)return;
+ const {action,index}=btn.dataset;
+ switch(action){
+  case 'reset':reset();break;
+  case 'back':goBack();break;
+  case 'select':selectProvider(Number(index));break;
+  case 'test':confirmAction('测试连接',`将向 ${selected.name} 发送一条测试对话。真实使用时可能产生费用，原型仅模拟结果。`,'模拟测试',()=>notice.textContent='模拟测试通过 · 未发送真实请求');break;
+  case 'delete':if(selected===current){notice.textContent='该服务商正在使用中，请先在 /model 切换模型。演示删除可选择其他服务商。';break}
+   confirmAction(`删除「${selected.name}」？`,'将删除服务商配置、密钥和模型列表，保留历史对话。此操作不可撤销。','确认删除',()=>{const name=selected.name;providers=providers.filter(p=>p!==selected);selected=current;openView('home',`已删除 ${name}`)},true);break;
+  case 'update':update([selected]);break;
+  case 'all':update(providers);break;
+  case 'enable':case 'disable':selected.models.forEach(m=>m.enabled=action==='enable');renderModels();break;
+  case 'newModel':case 'params':editingModel=selected.models[index];openView('model');break;
+  default:openView(action);
+ }
+});
+stage.addEventListener('input',e=>{
+ if(e.target.id==='search'){query=e.target.value;renderModels()}
+ if(e.target.hasAttribute('data-model')){selected.models[e.target.dataset.model].enabled=e.target.checked;$('#summary').textContent=`已启用 ${count(selected)} / ${selected.models.length} · 勾选后立即生效`}
+});
+stage.addEventListener('submit',e=>{
+ e.preventDefault();const data=new FormData(e.target);const get=name=>String(data.get(name)??'').trim();const error=text=>$('.error').textContent=text;
+ if(view==='model'){
+  const id=get('id');if(!id)return error('请输入模型 ID');
+  if(+get('output')>+get('context'))return error('最大输出不能超过上下文窗口');
+  const existing=selected.models.find(m=>m.id===id),m=existing??model(id);
+  Object.assign(m,{manual:!editingModel||m.manual,context:+get('context'),output:+get('output'),images:data.has('images'),reasoning:data.has('reasoning'),inputCost:get('inputCost'),outputCost:get('outputCost')});
+  if(!existing)selected.models.push(m);query='';openView('models',existing&&!editingModel?'已合并同名模型并标记为手动保留':'已保存 '+id);return;
+ }
+ const p=view==='edit'?selected:null,name=get('title'),url=get('url'),api=+get('api'),manual=data.has('manual');
+ if(!name||providers.some(other=>other!==p&&other.name===name))return error('请使用非空且不重复的服务商名称');
+ const address=URL.parse(url);if(!address||!['http:','https:'].includes(address.protocol)||address.username||address.password||address.search||address.hash)return error('请输入不含凭据、查询参数或片段的 HTTP 或 HTTPS 地址');
+ if(!p&&!get('key'))return error('请输入演示密钥');
+ if(p&&url!==p.url&&!get('key'))return error('地址已变更，请重新输入演示密钥');
+ if(get('header')&&!get('value')&&(!p||url!==p.url||p.header!==get('header')))return error('请填写自定义请求头的示例值');
+ const save=()=>{
+  const models=p?.models??[];
+  const kept=models.filter(m=>m.manual||(!manual&&p.api===api&&p.url===url));
+  if(!manual&&(!p||p.api!==api||p.url!==url||p.manual))for(const id of examples[api])if(!kept.some(m=>m.id===id))kept.push(model(id));
+  selected=Object.assign(p??{},{name,url,api,manual,header:get('header'),suffix:get('key')?get('key').length>4?get('key').slice(-4):'••••':p.suffix,models:kept});
+  if(!p)providers.push(selected);
+  loginMode=false;
+  if(manual&&!kept.length){editingModel=null;openView('model','配置已保存 · 未验证聊天能力，请手动添加模型');return}
+  openView('home',manual?'配置已保存 · 未验证聊天能力':`已模拟${p?'修改':'登录'} ${name} · ${kept.length} 个模型`);
+ };
+ if(address.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(address.hostname))confirmAction('使用明文 HTTP？',`真实连接时，发往 ${address.host} 的密钥可能被窃听。`,'仍然继续',save,true);else save();
+});
+document.addEventListener('keydown',e=>{
+ if(modal.open||e.isComposing||e.metaKey||e.altKey||e.ctrlKey)return;
+ if(e.key==='Escape'){e.preventDefault();goBack();return}
+ if(view!=='home')return;
+ const inMenu=document.activeElement.closest('.menu');
+ if(['ArrowUp','ArrowDown'].includes(e.key)){
+  e.preventDefault();const step=e.key==='ArrowDown'?1:-1;
+  if(inMenu){const items=[...inMenu.querySelectorAll('button')];items[(items.indexOf(document.activeElement)+step+items.length)%items.length].focus()}
+  else selectProvider((providers.indexOf(selected)+step+providers.length)%providers.length);
+ }else if(e.key==='Enter'&&(document.activeElement.matches('.provider,body')||document.activeElement===$('nav [data-action=home]'))){e.preventDefault();$('.menu button').focus()}
+ else{const key=e.key.toLowerCase(),action={a:'add',m:'models',u:e.shiftKey?'all':'update',e:'edit',t:'test',d:'delete'}[key];if(action){e.preventDefault();$(`[data-action="${action}"]`).click()}}
+});
+reset();
+</script>
+</body>
+</html>

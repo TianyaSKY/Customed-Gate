@@ -1,0 +1,34 @@
+{
+  "name": "customed-gate",
+  "version": "0.1.0",
+  "description": "Customed Gate: manage custom LLM providers for omp and Pi Coding Agent through /login, /gate and native /model.",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "custom-provider",
+    "omp"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/adapters/pi/index.ts"
+    ]
+  },
+  "omp": {
+    "extensions": [
+      "./src/adapters/omp/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TianyaSKY/Customed-Gate.git"
+  },
+  "homepage": "https://github.com/TianyaSKY/Customed-Gate#readme"
+}
