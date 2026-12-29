@@ -84,6 +84,25 @@ test("empty home renders wide and narrow layouts with add entry and no color-onl
   assert.match(screen(), /添加服务商/);
 });
 
+test("Esc returns from a form and exits Gate once per press across terminal protocols", async () => {
+  const env = await makeServiceEnv();
+  for (const esc of ["\x1b", "\x1b[27u", "\x1b[27;1u", "\x1b[27;1:1u", "\x1b[27;193u", "\x1b[27;1;27~"]) {
+    const { app, screen, closedCount } = makeApp(env);
+    app.handleInput("\x1b[13u");
+    assert.match(screen(), /服务商名称/);
+    app.handleInput("\x1b[27;3u"); // Alt+Esc is not Esc.
+    app.handleInput("\x1b[200~\x1b[27u\x1b[201~");
+    assert.match(screen(), /服务商名称/);
+    app.handleInput(esc);
+    assert.match(screen(), /尚未添加服务商/, JSON.stringify(esc));
+    app.handleInput("\x1b[27;1:2u");
+    app.handleInput("\x1b[27;1:3u");
+    assert.equal(closedCount(), 0);
+    app.handleInput(esc);
+    assert.equal(closedCount(), 1, JSON.stringify(esc));
+  }
+});
+
 test("shortcut keys are typed into text fields and secrets stay masked", async () => {
   const env = await makeServiceEnv();
   const { app, screen } = makeApp(env, { initial: { type: "add" } });

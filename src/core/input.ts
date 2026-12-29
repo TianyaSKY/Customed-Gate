@@ -46,6 +46,23 @@ const EXACT: Record<string, KeyEvent> = {
   " ": { type: "space" },
 };
 
+function parseExtendedControl(data: string): KeyEvent | undefined {
+  // Kitty CSI-u and xterm modifyOtherKeys. Only a press should dismiss a view,
+  // never the repeat (:2) or release (:3) of that same key.
+  const kitty = /^\x1b\[(\d+)(?:;(\d*)(?::1)?)?u$/.exec(data);
+  const xterm = kitty ? null : /^\x1b\[27;(\d+);(\d+)~$/.exec(data);
+  if (!kitty && !xterm) return undefined;
+  const code = Number(kitty?.[1] ?? xterm?.[2]);
+  // Modifiers are one-based; Caps Lock and Num Lock don't change controls.
+  const mods = (Number(kitty?.[2] || xterm?.[1] || 1) - 1) & ~(64 | 128);
+  if (mods === 1 && code === 9) return EXACT["\x1b[Z"];
+  if (mods === 4 && code === 99) return EXACT["\x03"];
+  if (mods !== 0) return undefined;
+  if (code === 27 || code === 13 || code === 9 || code === 127 || code === 8) {
+    return EXACT[String.fromCharCode(code)];
+  }
+}
+
 function isPrintable(ch: string): boolean {
   const cp = ch.codePointAt(0);
   if (cp === undefined) return false;
@@ -69,6 +86,7 @@ export function parseKey(data: string): KeyEvent {
   }
   const exact = EXACT[data];
   if (exact) return exact;
+  if (data.startsWith("\x1b")) return parseExtendedControl(data) ?? { type: "unknown" };
   const cleanChars: string[] = [];
   for (const ch of Array.from(data)) {
     if (!isPrintable(ch)) return { type: "unknown" };
